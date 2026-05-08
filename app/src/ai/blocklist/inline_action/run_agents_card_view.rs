@@ -410,24 +410,7 @@ impl RunAgentsCardView {
             &HarnessAvailabilityModel::handle(ctx),
             |me, _, event, ctx| {
                 if let HarnessAvailabilityEvent::Changed = event {
-                    if let Some(handle) = &me.handles.pickers.harness_picker {
-                        oc::populate_harness_picker(handle, &me.state.orch.harness_type, ctx);
-                    }
-                    if let Some(handle) = &me.handles.pickers.model_picker {
-                        let is_local = !me.state.orch.execution_mode.is_remote();
-                        oc::populate_model_picker_for_harness(
-                            handle,
-                            &me.state.orch.model_id,
-                            &me.state.orch.harness_type,
-                            is_local,
-                            ctx,
-                        );
-                    }
-                    // Re-sync selections so the dropdown top bars reflect
-                    // the edit state now that the full harness list is
-                    // available (the initial populate may have run before
-                    // the server responded).
-                    oc::sync_picker_selections(&me.state.orch, &me.handles.pickers, ctx);
+                    oc::repopulate_all_pickers(&me.state.orch, &me.handles.pickers, ctx);
                     ctx.notify();
                 }
             },
@@ -478,20 +461,7 @@ impl RunAgentsCardView {
             // streaming (they may be empty in early chunks), repopulate
             // and re-sync the pickers so the UI matches the final state.
             if harness_or_model_changed {
-                if let Some(handle) = &self.handles.pickers.harness_picker {
-                    oc::populate_harness_picker(handle, &self.state.orch.harness_type, ctx);
-                }
-                if let Some(handle) = &self.handles.pickers.model_picker {
-                    let is_local = !self.state.orch.execution_mode.is_remote();
-                    oc::populate_model_picker_for_harness(
-                        handle,
-                        &self.state.orch.model_id,
-                        &self.state.orch.harness_type,
-                        is_local,
-                        ctx,
-                    );
-                }
-                self.sync_picker_selections(ctx);
+                oc::repopulate_all_pickers(&self.state.orch, &self.handles.pickers, ctx);
             }
             ctx.notify();
         }

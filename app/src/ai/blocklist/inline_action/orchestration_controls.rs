@@ -623,7 +623,33 @@ pub fn populate_host_picker<A: OrchestrationControlAction, V: View>(
     });
 }
 
-// ── Picker selection sync ───────────────────────────────────────────
+// ── Picker repopulation + selection sync ────────────────────────────
+
+/// Repopulates both the harness and model pickers from the current
+/// server-provided data, then re-syncs dropdown selections to match
+/// `state`. Use this when the harness list or model catalogs change
+/// (e.g. server refresh, streaming update) and the pickers need to
+/// reflect the new data.
+pub fn repopulate_all_pickers<A: OrchestrationControlAction, V: View>(
+    state: &OrchestrationEditState,
+    handles: &OrchestrationPickerHandles<A>,
+    ctx: &mut ViewContext<V>,
+) {
+    if let Some(handle) = &handles.harness_picker {
+        populate_harness_picker(handle, &state.harness_type, ctx);
+    }
+    if let Some(handle) = &handles.model_picker {
+        let is_local = !state.execution_mode.is_remote();
+        populate_model_picker_for_harness(
+            handle,
+            &state.model_id,
+            &state.harness_type,
+            is_local,
+            ctx,
+        );
+    }
+    sync_picker_selections(state, handles, ctx);
+}
 
 pub fn sync_picker_selections<A: OrchestrationControlAction, V: View>(
     state: &OrchestrationEditState,

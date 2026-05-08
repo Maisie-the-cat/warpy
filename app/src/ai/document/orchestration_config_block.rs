@@ -176,27 +176,8 @@ impl OrchestrationConfigBlockView {
             &HarnessAvailabilityModel::handle(ctx),
             |me, _, event, ctx| {
                 if let HarnessAvailabilityEvent::Changed = event {
-                    if let Some(handle) = &me.pickers.harness_picker {
-                        oc::populate_harness_picker(handle, &me.edit_state.harness_type, ctx);
-                    }
-                    // Repopulate model picker for non-Oz harnesses where
-                    // the model catalog comes from the server.
-                    if let Some(handle) = &me.pickers.model_picker {
-                        let is_local = !me.edit_state.execution_mode.is_remote();
-                        oc::populate_model_picker_for_harness(
-                            handle,
-                            &me.edit_state.model_id,
-                            &me.edit_state.harness_type,
-                            is_local,
-                            ctx,
-                        );
-                    }
-                    // Re-sync selections so the dropdown top bars reflect
-                    // the edit state now that the full harness list is
-                    // available (the initial populate may have run before
-                    // the server responded).
                     if me.pickers_initialized {
-                        oc::sync_picker_selections(&me.edit_state, &me.pickers, ctx);
+                        oc::repopulate_all_pickers(&me.edit_state, &me.pickers, ctx);
                     }
                     ctx.notify();
                 }
