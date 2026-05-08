@@ -478,7 +478,12 @@ pub fn populate_harness_picker<A: OrchestrationControlAction, V: View>(
 
         // Sort enabled harnesses before disabled ones, preserving
         // relative order within each group.
-        let mut sorted: Vec<_> = harnesses.iter().collect();
+        // Filter out Gemini — it is not yet supported as a multi-agent
+        // harness and causes an infinite "Spawning agents" hang.
+        let mut sorted: Vec<_> = harnesses
+            .iter()
+            .filter(|entry| entry.harness != Harness::Gemini)
+            .collect();
         sorted.sort_by_key(|entry| !entry.enabled);
 
         // Resolve the target harness so we can match by enum variant
