@@ -353,12 +353,14 @@ impl PresenceManager {
     }
 
     /// Returns all present participants of this shared session, including sharer and viewers,
-    /// but not including ourselves.
+    /// but not including ourselves or another participant for the same user.
     pub fn all_present_participants(&self) -> impl Iterator<Item = &Participant> {
-        if let Some(sharer) = self.get_sharer() {
-            return Either::Left(iter::once(sharer).chain(self.get_present_viewers()));
-        }
-        Either::Right(self.get_present_viewers())
+        let participants = if let Some(sharer) = self.get_sharer() {
+            Either::Left(iter::once(sharer).chain(self.get_present_viewers()))
+        } else {
+            Either::Right(self.get_present_viewers())
+        };
+        participants.filter(|participant| !self.is_same_user_as_self(participant))
     }
 
     /// Returns the participant identified by id iff the participant is present.
@@ -371,6 +373,10 @@ impl PresenceManager {
             }
         }
         None
+    }
+
+    pub fn is_same_user_as_self(&self, participant: &Participant) -> bool {
+        participant.info.profile_data.firebase_uid == self.firebase_uid.as_str()
     }
 
     /// Returns the participants who have the block at the block index selected.
@@ -388,6 +394,7 @@ impl PresenceManager {
         participant_ids
             .iter()
             .filter_map(|id| self.get_participant(id))
+            .filter(|participant| !self.is_same_user_as_self(participant))
             .collect_vec()
     }
 

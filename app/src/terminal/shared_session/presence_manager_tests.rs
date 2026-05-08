@@ -262,6 +262,111 @@ fn test_dont_include_self_in_viewers() {
     });
 }
 
+#[test]
+fn test_dont_render_participants_for_same_user() {
+    App::test((), |mut app| async move {
+        let self_id = ParticipantId::new();
+        let same_user_uid = UserUid::new("same_user_uid");
+        let same_user_sharer_id = ParticipantId::new();
+        let same_user_viewer_id = ParticipantId::new();
+        let other_user_viewer_id = ParticipantId::new();
+
+        let block_list = block_list_for_test(1);
+        let selected_block_id = block_list
+            .block_at(0.into())
+            .expect("test block should exist")
+            .id()
+            .clone();
+        let selected_blocks = Selection::Blocks {
+            block_ids: vec![selected_block_id.into()],
+        };
+
+        let participant_list = ParticipantList {
+            sharer: Sharer {
+                info: ParticipantInfo {
+                    id: same_user_sharer_id.clone(),
+                    profile_data: ProfileData {
+                        firebase_uid: same_user_uid.as_string(),
+                        ..Default::default()
+                    },
+                    selection: selected_blocks.clone(),
+                },
+            },
+            viewers: vec![
+                Viewer {
+                    info: ParticipantInfo {
+                        id: self_id.clone(),
+                        profile_data: ProfileData {
+                            firebase_uid: same_user_uid.as_string(),
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    },
+                    role: Role::Reader,
+                    is_present: true,
+                },
+                Viewer {
+                    info: ParticipantInfo {
+                        id: same_user_viewer_id.clone(),
+                        profile_data: ProfileData {
+                            firebase_uid: same_user_uid.as_string(),
+                            ..Default::default()
+                        },
+                        selection: selected_blocks.clone(),
+                    },
+                    role: Role::Reader,
+                    is_present: true,
+                },
+                Viewer {
+                    info: ParticipantInfo {
+                        id: other_user_viewer_id.clone(),
+                        profile_data: ProfileData {
+                            firebase_uid: "other_user_uid".to_string(),
+                            ..Default::default()
+                        },
+                        selection: selected_blocks,
+                    },
+                    role: Role::Reader,
+                    is_present: true,
+                },
+            ],
+            present_viewers: Default::default(),
+            absent_viewers: Default::default(),
+            guests: Default::default(),
+            pending_guests: Default::default(),
+        };
+
+        let presence_manager = app.add_model(|ctx| {
+            PresenceManager::new_for_viewer(self_id, same_user_uid, participant_list.clone(), ctx)
+        });
+
+        presence_manager
+            .update(&mut app, |presence_manager, ctx| {
+                let spawned_future = presence_manager
+                    .load_participants_imgs_future_handle
+                    .as_ref()
+                    .expect("should have future handle");
+                ctx.await_spawned_future(spawned_future.future_id())
+            })
+            .await;
+
+        presence_manager.read(&app, |presence_manager, _ctx| {
+            let participants_to_render = presence_manager
+                .all_present_participants()
+                .map(|participant| participant.info.id.clone())
+                .collect_vec();
+            assert_eq!(participants_to_render, vec![other_user_viewer_id.clone()]);
+
+            let participants_at_selected_block = presence_manager
+                .get_participants_at_selected_block(0.into(), &block_list)
+                .into_iter()
+                .map(|participant| participant.participant.info.id.clone())
+                .collect_vec();
+            assert_eq!(participants_at_selected_block, vec![other_user_viewer_id]);
+        });
+    });
+}
+
 fn block_list_for_test(max_block_index: usize) -> BlockList {
     let mut block_list = TestBlockListBuilder::new().build();
 

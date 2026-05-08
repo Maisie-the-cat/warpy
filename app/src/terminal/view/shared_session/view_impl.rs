@@ -1525,6 +1525,7 @@ impl TerminalView {
             manager.update_participant_presence(update.to_owned(), ctx);
             manager
                 .get_participant(&update.participant_id)
+                .filter(|participant| !manager.is_same_user_as_self(participant))
                 .map(|participant| manager.input_data_for_participant(participant))
         });
 
