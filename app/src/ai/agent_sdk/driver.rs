@@ -265,6 +265,10 @@ pub struct AgentDriver {
     /// without re-deriving precedence.
     resolved_env_vars: Arc<HashMap<OsString, OsString>>,
 
+    /// Model ID for the selected harness (e.g. "opus" for Claude, "gpt-5.4"
+    /// for Codex). Stored so `prepare_harness` can pass it to `build_runner`.
+    harness_model_id: Option<String>,
+
     output_format: OutputFormat,
 
     // The associated task ID for this agent run, if any.
@@ -617,6 +621,7 @@ impl AgentDriver {
             working_dir,
             secrets: Arc::new(secrets),
             resolved_env_vars,
+            harness_model_id,
             output_format: OutputFormat::default(),
             task_id,
             harness: None,
@@ -1637,6 +1642,10 @@ impl AgentDriver {
             .spawn(|me, _| Arc::clone(&me.resolved_env_vars))
             .await
             .map_err(|_| AgentDriverError::InvalidRuntimeState)?;
+        let harness_model_id = foreground
+            .spawn(|me, _| me.harness_model_id.clone())
+            .await
+            .map_err(|_| AgentDriverError::InvalidRuntimeState)?;
         let resume = foreground
             .spawn(|me, _| me.resume_payload.take())
             .await
@@ -1652,6 +1661,7 @@ impl AgentDriver {
                 server_api,
                 terminal_driver,
                 resume,
+                harness_model_id.as_deref(),
                 &resolved_env_vars,
                 &resolved_mcp_servers,
             )?

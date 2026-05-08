@@ -85,6 +85,7 @@ impl ThirdPartyHarness for CodexHarness {
         server_api: Arc<ServerApi>,
         terminal_driver: ModelHandle<TerminalDriver>,
         resume: Option<ResumePayload>,
+        model_id: Option<&str>,
         resolved_env_vars: &HashMap<OsString, OsString>,
         resolved_mcp_servers: &HashMap<String, JSONMCPServer>,
     ) -> Result<Box<dyn HarnessRunner>, AgentDriverError> {
@@ -92,6 +93,7 @@ impl ThirdPartyHarness for CodexHarness {
         prepare_codex_environment_config(
             working_dir,
             system_prompt,
+            model_id,
             resolved_env_vars,
             resolved_mcp_servers,
         )
@@ -438,10 +440,12 @@ const CODEX_OPENAI_BASE_URL_KEY: &str = "openai_base_url";
 /// which rejects requests to the global host with `401 incorrect_hostname`.
 /// TODO(REMOTE-1509): plumb a region-tagged auth secret instead of hardcoding the URL.
 const CODEX_OPENAI_BASE_URL: &str = "https://us.api.openai.com/v1";
+const CODEX_MODEL_KEY: &str = "model";
 
 fn prepare_codex_environment_config(
     working_dir: &Path,
     system_prompt: Option<&str>,
+    model_id: Option<&str>,
     resolved_env_vars: &HashMap<OsString, OsString>,
     resolved_mcp_servers: &HashMap<String, JSONMCPServer>,
 ) -> Result<()> {
@@ -461,6 +465,7 @@ fn prepare_codex_environment_config(
     prepare_codex_config_toml(
         &codex_dir.join(CODEX_CONFIG_TOML_FILE_NAME),
         working_dir,
+        model_id,
         resolved_mcp_servers,
     )?;
     Ok(())
@@ -573,6 +578,7 @@ fn resolve_openai_api_key(resolved_env_vars: &HashMap<OsString, OsString>) -> Op
 fn prepare_codex_config_toml(
     config_toml_path: &Path,
     working_dir: &Path,
+    model_id: Option<&str>,
     resolved_mcp_servers: &HashMap<String, JSONMCPServer>,
 ) -> Result<()> {
     let existing = match fs::read_to_string(config_toml_path) {
@@ -593,6 +599,16 @@ fn prepare_codex_config_toml(
     })?;
 
     set_codex_openai_base_url(&mut doc, CODEX_OPENAI_BASE_URL);
+
+    // Write or remove the `model` key based on the selected model_id.
+    match model_id.filter(|id| !id.is_empty() && !id.eq_ignore_ascii_case("default")) {
+        Some(id) => {
+            doc[CODEX_MODEL_KEY] = toml_edit::value(id);
+        }
+        None => {
+            doc.remove(CODEX_MODEL_KEY);
+        }
+    }
 
     let canonical = working_dir.canonicalize().with_context(|| {
         format!(

@@ -19,6 +19,7 @@ use crate::ai::blocklist::inline_action::orchestration_controls::{
 };
 use crate::ai::blocklist::BlocklistAIHistoryEvent;
 use crate::ai::document::ai_document_model::AIDocumentModel;
+use crate::ai::harness_availability::{HarnessAvailabilityEvent, HarnessAvailabilityModel};
 use crate::ai::llms::{LLMPreferences, LLMPreferencesEvent};
 use crate::appearance::Appearance;
 use crate::ui_components::blended_colors;
@@ -168,6 +169,39 @@ impl OrchestrationConfigBlockView {
                 }
             }
         });
+
+        // Repopulate harness and model pickers when the server-provided
+        // harness list or harness model catalogs change.
+        ctx.subscribe_to_model(
+            &HarnessAvailabilityModel::handle(ctx),
+            |me, _, event, ctx| {
+                if let HarnessAvailabilityEvent::Changed = event {
+                    if let Some(handle) = &me.pickers.harness_picker {
+                        oc::populate_harness_picker(handle, &me.edit_state.harness_type, ctx);
+                    }
+                    // Repopulate model picker for non-Oz harnesses where
+                    // the model catalog comes from the server.
+                    if let Some(handle) = &me.pickers.model_picker {
+                        let is_local = !me.edit_state.execution_mode.is_remote();
+                        oc::populate_model_picker_for_harness(
+                            handle,
+                            &me.edit_state.model_id,
+                            &me.edit_state.harness_type,
+                            is_local,
+                            ctx,
+                        );
+                    }
+                    // Re-sync selections so the dropdown top bars reflect
+                    // the edit state now that the full harness list is
+                    // available (the initial populate may have run before
+                    // the server responded).
+                    if me.pickers_initialized {
+                        oc::sync_picker_selections(&me.edit_state, &me.pickers, ctx);
+                    }
+                    ctx.notify();
+                }
+            },
+        );
 
         let mut view = Self {
             conversation_id,
@@ -463,6 +497,31 @@ impl TypedActionView for OrchestrationConfigBlockView {
             }
             OrchestrationConfigBlockAction::ExecutionModeToggled { is_remote } => {
                 self.edit_state.toggle_execution_mode_to_remote(*is_remote);
+                // Repopulate model picker since Codex's available models
+                // depend on Local vs Cloud mode. Reset the selected model
+                // if it is no longer valid for the new mode.
+                if let Some(handle) = &self.pickers.model_picker {
+                    let is_local = !self.edit_state.execution_mode.is_remote();
+                    if !oc::is_model_in_filtered_choices(
+                        &self.edit_state.model_id,
+                        &self.edit_state.harness_type,
+                        is_local,
+                        ctx,
+                    ) {
+                        if let Some(first_id) =
+                            oc::first_filtered_model_id(&self.edit_state.harness_type, ctx)
+                        {
+                            self.edit_state.model_id = first_id;
+                        }
+                    }
+                    oc::populate_model_picker_for_harness(
+                        handle,
+                        &self.edit_state.model_id,
+                        &self.edit_state.harness_type,
+                        is_local,
+                        ctx,
+                    );
+                }
                 oc::sync_picker_selections(&self.edit_state, &self.pickers, ctx);
                 self.apply_field_change(ctx);
                 ctx.notify();
@@ -474,6 +533,34 @@ impl TypedActionView for OrchestrationConfigBlockView {
             }
             OrchestrationConfigBlockAction::HarnessChanged { harness_type } => {
                 self.edit_state.harness_type = harness_type.clone();
+                // Re-populate model picker with harness-filtered choices.
+                let is_local = !self.edit_state.execution_mode.is_remote();
+                if let Some(handle) = &self.pickers.model_picker {
+                    oc::populate_model_picker_for_harness(
+                        handle,
+                        &self.edit_state.model_id,
+                        harness_type,
+                        is_local,
+                        ctx,
+                    );
+                    if !oc::is_model_in_filtered_choices(
+                        &self.edit_state.model_id,
+                        harness_type,
+                        is_local,
+                        ctx,
+                    ) {
+                        if let Some(first_id) = oc::first_filtered_model_id(harness_type, ctx) {
+                            self.edit_state.model_id = first_id;
+                        }
+                        oc::populate_model_picker_for_harness(
+                            handle,
+                            &self.edit_state.model_id,
+                            harness_type,
+                            is_local,
+                            ctx,
+                        );
+                    }
+                }
                 self.apply_field_change(ctx);
                 ctx.notify();
             }

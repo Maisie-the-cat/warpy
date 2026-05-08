@@ -59,6 +59,7 @@ impl ThirdPartyHarness for GeminiHarness {
         server_api: Arc<ServerApi>,
         terminal_driver: ModelHandle<TerminalDriver>,
         _resume: Option<ResumePayload>,
+        _model_id: Option<&str>,
         _resolved_env_vars: &HashMap<OsString, OsString>,
         _resolved_mcp_servers: &HashMap<String, JSONMCPServer>,
     ) -> Result<Box<dyn HarnessRunner>, AgentDriverError> {

@@ -178,7 +178,7 @@ fn prepare_codex_config_toml_writes_fresh_config() {
     let working_dir = tmp.path().join("workspace/proj");
     fs::create_dir_all(&working_dir).unwrap();
 
-    prepare_codex_config_toml(&config_path, &working_dir, &HashMap::new()).unwrap();
+    prepare_codex_config_toml(&config_path, &working_dir, None, &HashMap::new()).unwrap();
 
     let canonical = working_dir.canonicalize().unwrap();
     let key = canonical.to_string_lossy().into_owned();
@@ -191,7 +191,7 @@ fn prepare_codex_config_toml_writes_fresh_config() {
 }
 
 #[test]
-fn prepare_codex_config_toml_preserves_unrelated_keys() {
+fn prepare_codex_config_toml_preserves_non_model_keys() {
     let tmp = TempDir::new().unwrap();
     let config_path = tmp.path().join("config.toml");
     let working_dir = tmp.path().join("workspace");
@@ -202,12 +202,14 @@ fn prepare_codex_config_toml_preserves_unrelated_keys() {
     )
     .unwrap();
 
-    prepare_codex_config_toml(&config_path, &working_dir, &HashMap::new()).unwrap();
+    // When no model_id is provided, the existing model key should be removed.
+    prepare_codex_config_toml(&config_path, &working_dir, None, &HashMap::new()).unwrap();
 
     let canonical = working_dir.canonicalize().unwrap();
     let key = canonical.to_string_lossy().into_owned();
     let cfg = read_codex_config(&config_path);
-    assert_eq!(cfg["model"].as_str(), Some("gpt-5"));
+    // The model key is removed when model_id is None.
+    assert!(cfg.get("model").is_none());
     assert_eq!(
         cfg["projects"]["/other/path"]["trust_level"].as_str(),
         Some("trusted")
@@ -225,9 +227,9 @@ fn prepare_codex_config_toml_is_idempotent() {
     let working_dir = tmp.path().join("workspace");
     fs::create_dir_all(&working_dir).unwrap();
 
-    prepare_codex_config_toml(&config_path, &working_dir, &HashMap::new()).unwrap();
+    prepare_codex_config_toml(&config_path, &working_dir, None, &HashMap::new()).unwrap();
     let after_first = fs::read_to_string(&config_path).unwrap();
-    prepare_codex_config_toml(&config_path, &working_dir, &HashMap::new()).unwrap();
+    prepare_codex_config_toml(&config_path, &working_dir, None, &HashMap::new()).unwrap();
     let after_second = fs::read_to_string(&config_path).unwrap();
 
     assert_eq!(after_first, after_second);
@@ -256,7 +258,7 @@ fn prepare_codex_config_toml_upgrades_untrusted_entry() {
     )
     .unwrap();
 
-    prepare_codex_config_toml(&config_path, &working_dir, &HashMap::new()).unwrap();
+    prepare_codex_config_toml(&config_path, &working_dir, None, &HashMap::new()).unwrap();
 
     let cfg = read_codex_config(&config_path);
     assert_eq!(
@@ -275,7 +277,7 @@ fn prepare_codex_config_toml_trusts_multiple_child_repos() {
     fs::create_dir_all(repo_a.join(".git")).unwrap();
     fs::create_dir_all(repo_b.join(".git")).unwrap();
 
-    prepare_codex_config_toml(&config_path, &working_dir, &HashMap::new()).unwrap();
+    prepare_codex_config_toml(&config_path, &working_dir, None, &HashMap::new()).unwrap();
 
     let cfg = read_codex_config(&config_path);
     let projects = cfg["projects"].as_table().unwrap();
@@ -303,9 +305,76 @@ fn prepare_codex_config_toml_overwrites_stale_openai_base_url() {
     )
     .unwrap();
 
-    prepare_codex_config_toml(&config_path, &working_dir, &HashMap::new()).unwrap();
+    prepare_codex_config_toml(&config_path, &working_dir, None, &HashMap::new()).unwrap();
 
     let cfg = read_codex_config(&config_path);
+    assert_eq!(cfg["openai_base_url"].as_str(), Some(CODEX_OPENAI_BASE_URL));
+}
+
+#[test]
+fn prepare_codex_config_toml_writes_model_when_provided() {
+    let tmp = TempDir::new().unwrap();
+    let config_path = tmp.path().join("config.toml");
+    let working_dir = tmp.path().join("workspace");
+    fs::create_dir_all(&working_dir).unwrap();
+
+    prepare_codex_config_toml(&config_path, &working_dir, Some("gpt-5.4"), &HashMap::new())
+        .unwrap();
+
+    let cfg = read_codex_config(&config_path);
+    assert_eq!(cfg["model"].as_str(), Some("gpt-5.4"));
+}
+
+#[test]
+fn prepare_codex_config_toml_removes_model_when_default() {
+    let tmp = TempDir::new().unwrap();
+    let config_path = tmp.path().join("config.toml");
+    let working_dir = tmp.path().join("workspace");
+    fs::create_dir_all(&working_dir).unwrap();
+    fs::write(&config_path, "model = \"gpt-5\"\n").unwrap();
+
+    prepare_codex_config_toml(&config_path, &working_dir, Some("default"), &HashMap::new())
+        .unwrap();
+
+    let cfg = read_codex_config(&config_path);
+    assert!(cfg.get("model").is_none());
+}
+
+#[test]
+fn prepare_codex_config_toml_removes_model_when_none() {
+    let tmp = TempDir::new().unwrap();
+    let config_path = tmp.path().join("config.toml");
+    let working_dir = tmp.path().join("workspace");
+    fs::create_dir_all(&working_dir).unwrap();
+    fs::write(&config_path, "model = \"gpt-5\"\n").unwrap();
+
+    prepare_codex_config_toml(&config_path, &working_dir, None, &HashMap::new()).unwrap();
+
+    let cfg = read_codex_config(&config_path);
+    assert!(cfg.get("model").is_none());
+}
+
+#[test]
+fn prepare_codex_config_toml_preserves_other_keys_with_model_write() {
+    let tmp = TempDir::new().unwrap();
+    let config_path = tmp.path().join("config.toml");
+    let working_dir = tmp.path().join("workspace");
+    fs::create_dir_all(&working_dir).unwrap();
+    fs::write(
+        &config_path,
+        "[projects.\"/other/path\"]\ntrust_level = \"trusted\"\n",
+    )
+    .unwrap();
+
+    prepare_codex_config_toml(&config_path, &working_dir, Some("gpt-5.4"), &HashMap::new())
+        .unwrap();
+
+    let cfg = read_codex_config(&config_path);
+    assert_eq!(cfg["model"].as_str(), Some("gpt-5.4"));
+    assert_eq!(
+        cfg["projects"]["/other/path"]["trust_level"].as_str(),
+        Some("trusted")
+    );
     assert_eq!(cfg["openai_base_url"].as_str(), Some(CODEX_OPENAI_BASE_URL));
 }
 
@@ -327,7 +396,7 @@ fn write_codex_mcp_servers_cli_server() {
             },
         },
     )]);
-    prepare_codex_config_toml(&config_path, &working_dir, &servers).unwrap();
+    prepare_codex_config_toml(&config_path, &working_dir, None, &servers).unwrap();
 
     let cfg = read_codex_config(&config_path);
     let mcp = &cfg["mcp_servers"]["my-mcp"];
@@ -358,7 +427,7 @@ fn write_codex_mcp_servers_sse_server() {
             },
         },
     )]);
-    prepare_codex_config_toml(&config_path, &working_dir, &servers).unwrap();
+    prepare_codex_config_toml(&config_path, &working_dir, None, &servers).unwrap();
 
     let cfg = read_codex_config(&config_path);
     let mcp = &cfg["mcp_servers"]["remote-mcp"];
@@ -384,7 +453,7 @@ fn write_codex_mcp_servers_cli_server_with_cwd() {
             },
         },
     )]);
-    prepare_codex_config_toml(&config_path, &working_dir, &servers).unwrap();
+    prepare_codex_config_toml(&config_path, &working_dir, None, &servers).unwrap();
 
     let cfg = read_codex_config(&config_path);
     let mcp = &cfg["mcp_servers"]["my-mcp"];
@@ -410,7 +479,7 @@ fn write_codex_mcp_servers_cli_server_without_cwd_omits_key() {
             },
         },
     )]);
-    prepare_codex_config_toml(&config_path, &working_dir, &servers).unwrap();
+    prepare_codex_config_toml(&config_path, &working_dir, None, &servers).unwrap();
 
     let cfg = read_codex_config(&config_path);
     let mcp = &cfg["mcp_servers"]["my-mcp"];

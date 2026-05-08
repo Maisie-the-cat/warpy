@@ -39,6 +39,7 @@ use crate::ai::blocklist::inline_action::orchestration_controls::{
 use crate::ai::blocklist::inline_action::requested_action::{
     render_requested_action_row_for_text, CTRL_C_KEYSTROKE, ENTER_KEYSTROKE,
 };
+use crate::ai::harness_availability::{HarnessAvailabilityEvent, HarnessAvailabilityModel};
 use crate::ai::llms::{LLMPreferences, LLMPreferencesEvent};
 use crate::appearance::Appearance;
 use crate::menu::{Event as MenuEvent, Menu, MenuItemFields, MenuVariant};
@@ -379,9 +380,11 @@ impl RunAgentsCardView {
                     // Re-validate model_id against the updated choices.
                     // This handles the case where harness was changed while
                     // models hadn't loaded yet.
+                    let is_local = !me.state.orch.execution_mode.is_remote();
                     if !oc::is_model_in_filtered_choices(
                         &me.state.orch.model_id,
                         &me.state.orch.harness_type,
+                        is_local,
                         ctx,
                     ) {
                         if let Some(first_id) =
@@ -394,11 +397,41 @@ impl RunAgentsCardView {
                         handle,
                         &me.state.orch.model_id,
                         &me.state.orch.harness_type,
+                        is_local,
                         ctx,
                     );
                 }
             }
         });
+
+        // Repopulate harness and model pickers when the server-provided
+        // harness list or harness model catalogs change.
+        ctx.subscribe_to_model(
+            &HarnessAvailabilityModel::handle(ctx),
+            |me, _, event, ctx| {
+                if let HarnessAvailabilityEvent::Changed = event {
+                    if let Some(handle) = &me.handles.pickers.harness_picker {
+                        oc::populate_harness_picker(handle, &me.state.orch.harness_type, ctx);
+                    }
+                    if let Some(handle) = &me.handles.pickers.model_picker {
+                        let is_local = !me.state.orch.execution_mode.is_remote();
+                        oc::populate_model_picker_for_harness(
+                            handle,
+                            &me.state.orch.model_id,
+                            &me.state.orch.harness_type,
+                            is_local,
+                            ctx,
+                        );
+                    }
+                    // Re-sync selections so the dropdown top bars reflect
+                    // the edit state now that the full harness list is
+                    // available (the initial populate may have run before
+                    // the server responded).
+                    oc::sync_picker_selections(&me.state.orch, &me.handles.pickers, ctx);
+                    ctx.notify();
+                }
+            },
+        );
 
         // When auto_launched is true, execution is deferred to the
         // ActionBlockedOnUserConfirmation subscription above — the action
@@ -436,7 +469,30 @@ impl RunAgentsCardView {
         }
         let new_state = RunAgentsEditState::from_request(request);
         if self.state != new_state {
+            let harness_or_model_changed = self.state.orch.harness_type
+                != new_state.orch.harness_type
+                || self.state.orch.model_id != new_state.orch.model_id
+                || self.state.orch.execution_mode != new_state.orch.execution_mode;
             self.state = new_state;
+            // When harness_type, model_id, or execution_mode arrive via
+            // streaming (they may be empty in early chunks), repopulate
+            // and re-sync the pickers so the UI matches the final state.
+            if harness_or_model_changed {
+                if let Some(handle) = &self.handles.pickers.harness_picker {
+                    oc::populate_harness_picker(handle, &self.state.orch.harness_type, ctx);
+                }
+                if let Some(handle) = &self.handles.pickers.model_picker {
+                    let is_local = !self.state.orch.execution_mode.is_remote();
+                    oc::populate_model_picker_for_harness(
+                        handle,
+                        &self.state.orch.model_id,
+                        &self.state.orch.harness_type,
+                        is_local,
+                        ctx,
+                    );
+                }
+                self.sync_picker_selections(ctx);
+            }
             ctx.notify();
         }
     }
@@ -502,12 +558,14 @@ impl RunAgentsCardView {
             } else {
                 state.orch.model_id.clone()
             };
+            let is_local = !state.orch.execution_mode.is_remote();
             let handle = oc::new_standard_picker_dropdown(&colors, ctx);
             Self::set_upward_menu_position(&handle, ctx);
             oc::populate_model_picker_for_harness(
                 &handle,
                 &initial_model_id,
                 &state.orch.harness_type,
+                is_local,
                 ctx,
             );
             Self::subscribe_picker_close(&handle, ctx);
@@ -742,6 +800,30 @@ impl TypedActionView for RunAgentsCardView {
             }
             RunAgentsCardViewAction::ExecutionModeToggled { is_remote } => {
                 self.state.orch.toggle_execution_mode_to_remote(*is_remote);
+                // Repopulate model picker since Codex's available models
+                // depend on Local vs Cloud mode.
+                if let Some(handle) = &self.handles.pickers.model_picker {
+                    let is_local = !self.state.orch.execution_mode.is_remote();
+                    oc::populate_model_picker_for_harness(
+                        handle,
+                        &self.state.orch.model_id,
+                        &self.state.orch.harness_type,
+                        is_local,
+                        ctx,
+                    );
+                    if !oc::is_model_in_filtered_choices(
+                        &self.state.orch.model_id,
+                        &self.state.orch.harness_type,
+                        is_local,
+                        ctx,
+                    ) {
+                        if let Some(first_id) =
+                            oc::first_filtered_model_id(&self.state.orch.harness_type, ctx)
+                        {
+                            self.state.orch.model_id = first_id;
+                        }
+                    }
+                }
                 self.sync_picker_selections(ctx);
                 ctx.notify();
             }
@@ -754,16 +836,19 @@ impl TypedActionView for RunAgentsCardView {
                 // Re-populate model picker with harness-filtered choices.
                 // Reset to the first available model if the current selection
                 // is no longer in the filtered set.
+                let is_local = !self.state.orch.execution_mode.is_remote();
                 if let Some(handle) = &self.handles.pickers.model_picker {
                     oc::populate_model_picker_for_harness(
                         handle,
                         &self.state.orch.model_id,
                         harness_type,
+                        is_local,
                         ctx,
                     );
                     if !oc::is_model_in_filtered_choices(
                         &self.state.orch.model_id,
                         harness_type,
+                        is_local,
                         ctx,
                     ) {
                         if let Some(first_id) = oc::first_filtered_model_id(harness_type, ctx) {
@@ -773,6 +858,7 @@ impl TypedActionView for RunAgentsCardView {
                             handle,
                             &self.state.orch.model_id,
                             harness_type,
+                            is_local,
                             ctx,
                         );
                     }
