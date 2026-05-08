@@ -443,7 +443,7 @@ enum DiffSize {
 }
 
 // Mirrors FileDiff + FileDiffAndContent in Rust.
-// The two types are collapsed into a single message with an optional content_at_base field,
+// The two types are collapsed into a single message with an optional content_at_head field,
 // since every wire context that sends a FileDiff also needs base content for editor rendering.
 message FileDiff {
   string file_path = 1;
@@ -457,7 +457,7 @@ message FileDiff {
   // File content at HEAD or merge-base, used by the code review editor to
   // render inline diff decorations (set_base). Absent for binary files or
   // when git show fails.
-  optional string content_at_base = 9;
+  optional string content_at_head = 9;
 }
 
 // Represents the complete git diff information for a repository. Mirrors GitDiffData in Rust.
